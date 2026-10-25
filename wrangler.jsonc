@@ -12,8 +12,13 @@
   "main": "src/index.js",
   "compatibility_date": "2026-10-01",
 
-  // Keep logs so you can see them in the Cloudflare dashboard and with "npm run tail".
-  "observability": { "enabled": true },
+  // Logs in the Cloudflare dashboard: only the Worker's own lines (blocked requests, database errors, alerts),
+  // not a record of every request, whose full URLs would include APEX session IDs. "npm run tail" still shows
+  // every request live. To store every request too, set "invocation_logs" to true (see README, Security notes).
+  "observability": {
+    "enabled": true,
+    "logs": { "invocation_logs": false }
+  },
 
   // Local testing ("npx wrangler dev") runs at http://localhost:8799. "host" must match "port": without it,
   // once you add a custom domain below, local testing would act as if it were your real domain and break.
@@ -66,6 +71,15 @@
     // "Bad gateway". true = the standard message; your own text (e.g. "Back at 9am") replaces it; false = off.
     "ERROR_PAGE": true,
 
+    // Maintenance mode, e.g. while you upgrade APEX: everyone sees a "Down for maintenance" page and your
+    // database isn't contacted. true = the standard message; your own text (e.g. "Upgrading APEX, back by 3pm")
+    // replaces it; false = off (normal). See README, "Maintenance mode".
+    "MAINTENANCE": false,
+
+    // Optional. Who still gets in during maintenance, to check the site before reopening it: IP addresses or
+    // ranges, e.g. "203.0.113.7" or "2001:db8:1234:5678::/64". Put your real ones in wrangler.local.jsonc.
+    // "MAINTENANCE_ALLOW_IPS": [],
+
     // Optional. Get a push notification (via ntfy, https://ntfy.sh) when your database stops answering: at most
     // one every 10 minutes. See README, "Getting a notification". Anyone who knows the topic name can read its
     // messages, so NEVER fill it in here (this file is public): put it in wrangler.local.jsonc.
@@ -112,9 +126,14 @@
     // Analytics services to add to your app pages. Nothing is added until you uncomment one: delete the
     // "//" at the start of its line. Only Cabin is currently supported; no other analytics services are.
     // Admin tools and local testing (localhost) are never tracked. Costs no Worker requests.
-    "ANALYTICS": [
-      // "cabin",   // Cabin (https://withcabin.com): add your domain in your Cabin dashboard first.
-                    // Cabin records page paths only, not query parameters, so APEX session IDs aren't recorded (see README).
-    ]
+    "ANALYTICS": {
+      // "cabin": { "customDomain": "" },   // Cabin (https://withcabin.com): add your domain in your Cabin dashboard first.
+      //
+      // Leave "customDomain" as "" unless you use Cabin's "Bypass Ad-Blockers" feature (Plus or Scale plans),
+      // which loads Cabin's script from a subdomain of yours that ad-blockers don't recognise. Only once that
+      // subdomain is set up (see README, "Getting past ad-blockers") put it here, e.g. "cabin.yourdomain.com":
+      // before then, Cabin's script can't load and nothing is recorded.
+      // Cabin records page paths only, so APEX session IDs aren't recorded.
+    }
   }
 }

@@ -10,6 +10,14 @@ Put your **Oracle Autonomous Database** (ORDS, APEX, REST APIs) behind **your ow
 
 Your users only ever see your domain. Logins, APEX pages, and REST APIs all work through it.
 
+## Contents
+
+- **Start here:** [What this is (and isn't)](#what-this-is-and-isnt) · [Is it suitable for production?](#is-it-suitable-for-production) · [Three ways to set it up](#three-ways-to-set-it-up)
+- **Set it up:** [Option A: Deploy button](#option-a-deploy-to-cloudflare-button) · [Option B: Step by step](#option-b-step-by-step) · [Option C: Several Workers](#option-c-several-workers-one-per-app-or-database) · [Your domain isn't on Cloudflare yet?](#your-domain-isnt-on-cloudflare-yet)
+- **Settings:** [Where the bare address goes](#where-the-bare-address-goes) · [Hiding admin tools](#hiding-admin-tools) · [Serving only some apps](#serving-only-some-apps) · [Making the proxy the only way in](#making-the-proxy-the-only-way-in) · [Oracle's APEX CDN](#saving-requests-oracles-apex-cdn) · [When the database is down](#when-the-database-is-down) · [Notifications](#getting-a-notification) · [Maintenance mode](#maintenance-mode) · [Analytics](#analytics-optional)
+- **Running it:** [Changing things later](#changing-things-later) · [Checking your usage](#checking-your-usage) · [Troubleshooting](#troubleshooting)
+- **Reference:** [Known issues](#known-issues) · [Security notes](#security-notes) · [How it works](#how-it-works-for-the-curious) · [For contributors](#for-contributors) · [Licence](#licence)
+
 ## What this is (and isn't)
 
 ![How it works: a visitor's browser talks to your domain; a Cloudflare Worker passes each request to the ORDS built into your Autonomous Database and fixes the response on the way back, so visitors stay on your domain. APEX's own files can come straight from Oracle's CDN.](docs/how-it-works.svg)
@@ -359,7 +367,7 @@ npx wrangler delete --env dashboard-app     (remove that Worker from Cloudflare)
 
 ### Two rules that catch people out
 
-1. **Every environment must list all eight settings.** `ORIGIN_HOST`, `ROOT_REDIRECT`, `REWRITE_PAGE_LINKS`, `USE_ORACLE_CDN`, `ERROR_PAGE`, `BLOCK_PATHS`, `ALLOW_PATHS` and `ANALYTICS` are **not** copied from the main Worker's settings. If one is missing, that Worker uses the built-in default. Without `ORIGIN_HOST` it shows "This site isn't set up yet"; without `BLOCK_PATHS` **nothing is blocked**; without `ALLOW_PATHS` **every app is served**. An empty list (`[]`) is fine; it just has to be there. If you use [`ORIGIN_SECRET`](#making-the-proxy-the-only-way-in) or [`ALERT_NTFY`](#getting-a-notification), list them in each environment too.
+1. **Every environment must list all eight settings.** `ORIGIN_HOST`, `ROOT_REDIRECT`, `REWRITE_PAGE_LINKS`, `USE_ORACLE_CDN`, `ERROR_PAGE`, `BLOCK_PATHS`, `ALLOW_PATHS` and `ANALYTICS` are **not** copied from the main Worker's settings. If one is missing, that Worker uses the built-in default. Without `ORIGIN_HOST` it shows "This site isn't set up yet"; without `BLOCK_PATHS` **nothing is blocked**; without `ALLOW_PATHS` **every app is served**. An empty list (`[]`) is fine; it just has to be there. If you use [`ORIGIN_SECRET`](#making-the-proxy-the-only-way-in), [`ALERT_NTFY`](#getting-a-notification) or [`MAINTENANCE`](#maintenance-mode), list them in each environment too.
 2. **Every environment must have its own `routes`.** Unlike the settings, `routes` *is* copied, so an environment without one would try to take over your main address. For no custom domain, use `"routes": []` and the free `workers.dev` address instead.
 
 > **Prefer separate files?** You can instead keep one complete settings file per Worker (e.g. `wrangler.reports-app.jsonc`, each with its own `"name"`) and deploy with `npx wrangler deploy -c wrangler.reports-app.jsonc`. Nothing is shared between files, so there's nothing to forget.
@@ -469,7 +477,7 @@ The last five matter most: they're sign-in pages for your **database** accounts,
 
 - **By number:** APEX keeps 3000–8999 for its own apps, so those are refused.
 - **By name (alias):** the first time a name is seen, the Worker asks your database whether `/ords/r/apex/<name>` exists, and remembers the answer. That keeps working when Oracle adds or renames apps in new APEX versions. Names are only looked up from the address; a name that appears only inside a submitted form, and hasn't been seen yet, is refused. APEX's own page submits always name their app in the address too, so this doesn't affect your apps.
-- **Submits are checked as they stream through,** so uploads of any size work (up to Cloudflare's own limit, 100 MB on the free plan). A refused one is cut off just before its end, which your database ignores. Re-check that [after ORDS or APEX upgrades](#after-an-ords-or-apex-upgrade).
+- **Submits are checked as they stream through,** so uploads of any size work (up to Cloudflare's own limit, 100 MB on the free plan). A refused one is cut off just before its end, which your database ignores.
 - **Page submits are checked as they pass through**, file uploads included (APEX's File Browse items upload as part of the page submit), so there's no size limit beyond Cloudflare's own (100 MB on the Free and Pro plans). The Worker reads only the few fields that name the app, without holding the rest in memory. A submit for one of APEX's own apps is cut off before its end, so the database never receives it whole, and the visitor gets "Not found". So does a submit the Worker can't read the way the database would (a malformed form, or a compressed one, which browsers don't send).
 - **If you name one of your own apps like one of APEX's** (e.g. `app-builder` or `workspace-sign-in`), its submits are refused too. Rename it.
 
@@ -646,43 +654,78 @@ An alert looks like this:
 
 ---
 
+## Maintenance mode
+
+While you upgrade APEX, load data or make other changes, you can take your domain offline with a proper **"Down for maintenance"** page. It uses the same look as the error page: your message, and it tries again by itself every 30 seconds, so visitors get back in on their own once you're done.
+
+### Turning it on and off
+
+1. In `wrangler.jsonc` (or `wrangler.local.jsonc`), set:
+   ```jsonc
+   "MAINTENANCE": "Upgrading APEX, back by 3pm",
+   ```
+   `true` shows a standard message instead. It's shown as plain text: HTML tags appear as typed.
+2. Deploy (`npm run deploy`, or `npm run deploy:local`).
+3. Do your work. **Check it on your database's own `oraclecloudapps.com` address**, which keeps working as normal, or through your domain if your IP is allowed (below).
+4. Set it back to `"MAINTENANCE": false` and deploy again.
+
+Without editing the file, you can also change `MAINTENANCE` in the Cloudflare dashboard (**Workers & Pages → your Worker → Settings → Variables and Secrets**). Your next deploy from the file sets it back to what the file says.
+
+### Letting yourself in
+
+To check the upgraded app **through your own domain** before reopening it to everyone, allow your IP address:
+
+```jsonc
+"MAINTENANCE_ALLOW_IPS": ["203.0.113.7", "2001:db8:1234:5678::/64"],
+```
+
+- Search "what is my IP" to find yours. Single addresses and ranges both work, for IPv4 and IPv6.
+- **On IPv6, allow your `/64` range rather than your exact address:** home connections often change the last part of it.
+- Put your real addresses in `wrangler.local.jsonc`, not in a public `wrangler.jsonc`.
+- Allowed visitors use the site exactly as normal; everyone else sees the maintenance page.
+
+### Good to know
+
+- **Everything on your domain is covered:** pages, the bare address, AJAX calls and REST APIs. APEX's own AJAX calls and API clients get a plain `503 Down for maintenance` rather than the page.
+- **Your database isn't contacted at all** while it's on, so there are no [ntfy alerts](#getting-a-notification) and nothing in its logs.
+- **It's sent as `503` with `Retry-After`,** so search engines treat it as temporary and keep your pages listed.
+- **Testing locally** (`npm run dev:local`) shows the maintenance page too, since local requests have no IP address to allow.
+
+---
+
 ## Analytics (optional)
 
-The Worker can add **[Cabin](https://withcabin.com)**, a privacy-friendly, cookie-free analytics service, to your app pages, so you can see visitor numbers, popular pages and where visitors come from. **Cabin is the only analytics service currently supported.**
+The Worker can add [Cabin](https://withcabin.com) analytics to your app pages. It's off by default, and Cabin is the only service supported.
 
-It's **off by default**. To switch it on:
+**To switch it on:**
 
-1. Create a Cabin account and **add your domain** (e.g. `apex.yourdomain.com`) in the Cabin dashboard.
-2. In **`wrangler.jsonc`**, find the **Analytics** section. The `ANALYTICS` list has Cabin commented out:
-
+1. Add your domain (e.g. `apex.yourdomain.com`) in your Cabin dashboard.
+2. In `wrangler.jsonc`, delete the first `//` on the `"cabin"` line in `ANALYTICS`:
    ```jsonc
-   "ANALYTICS": [
-     // "cabin",   // Cabin (https://withcabin.com): add your domain in your Cabin dashboard first.
-   ]
+   "ANALYTICS": {
+     "cabin": { "customDomain": "" },   // Cabin (https://withcabin.com): ...
+   }
    ```
+3. Deploy. Visits show up in Cabin within a minute or so.
 
-   **Delete the first `//`** on the `"cabin"` line (the second one starts the description and stays):
+To switch it off, put the `//` back. In the Cloudflare dashboard, plain `cabin` works too.
 
-   ```jsonc
-   "ANALYTICS": [
-     "cabin",   // Cabin (https://withcabin.com): add your domain in your Cabin dashboard first.
-   ]
-   ```
+**Good to know:**
+- Only app pages are tracked: never admin tools, `localhost`, error pages or AJAX responses. Pages that already include Cabin aren't counted twice.
+- It costs no Worker requests: browsers load Cabin's script and report to Cabin directly.
+- No cookie consent banner is needed: Cabin sets no cookies and stores no personal data, including IP addresses (see Cabin's [privacy law compliance](https://docs.withcabin.com/privacy) page). This is general guidance, not legal advice.
+- APEX session IDs aren't recorded. See [Known issue 8](#8-how-apex-pages-show-up-in-cabin).
+- If an app sets a strict Content Security Policy, allow `https://scripts.withcabin.com` (or your custom domain, below) for scripts and `https://ping.withcabin.com` for connections.
 
-3. Save and run `npm run deploy`. Visit one of your app pages; it should show up in Cabin within a minute or so.
+### Getting past ad-blockers
 
-To switch it off again, put the `//` back. If you set this in the Cloudflare dashboard instead of the file, `cabin` as plain text works too.
+Ad-blockers often block `scripts.withcabin.com`. On Cabin's Plus or Scale plans, the script can load from a subdomain of yours instead:
 
-**What gets tracked:**
-- **Your app pages:** each one gets Cabin's script added just before `</body>`.
-- **Never tracked:** admin tools (App Builder, workspace sign-in, Database Actions), even if you haven't hidden them; pages viewed while testing on `localhost`; error pages, page fragments and AJAX responses.
-- **No double counting:** if a page already includes Cabin itself (e.g. you added it in APEX), it isn't added again.
+1. Add a DNS **CNAME** record, e.g. `cabin.yourdomain.com` → `custom.withcabin.com`. In Cloudflare, set it to **DNS only** (grey cloud). Avoid names like `analytics` or `stats`, which ad-blockers also block.
+2. In Cabin's domain settings, enter the subdomain and click **Validate**.
+3. Set `"customDomain": "cabin.yourdomain.com"` (just the hostname) and deploy.
 
-**It costs no Worker requests.** Visitors' browsers load Cabin's script from Cabin and report to Cabin directly; none of it goes through your Worker.
-
-**Session IDs aren't recorded.** Cabin records each page's path but not its query parameters (apart from UTM tags), so APEX's `?session=…` never shows up. See [Known issue 8](#8-how-apex-pages-show-up-in-cabin) for how APEX pages appear in your reports.
-
-> **If an app sets a strict Content Security Policy**, allow `https://scripts.withcabin.com` for scripts and `https://ping.withcabin.com` for connections, or the browser will block Cabin.
+A value that isn't a plain hostname is logged and ignored, and the standard script is used.
 
 ---
 
@@ -690,33 +733,7 @@ To switch it off again, put the `//` back. If you set this in the Cloudflare das
 
 Edit `wrangler.jsonc`, then run `npm run deploy` again. That's it.
 
-### Keeping your address out of a public repository
-
-Only needed if you publish your own copy of this project (or contribute back) and don't want your `oraclecloudapps.com` hostname visible. Keep `wrangler.jsonc` with `"ORIGIN_HOST": ""` and put your real settings in a private copy instead:
-
-1. Copy the file:
-   - Windows: `copy wrangler.jsonc wrangler.local.jsonc`
-   - Mac: `cp wrangler.jsonc wrangler.local.jsonc`
-2. Put your hostname (and any other changes) in **`wrangler.local.jsonc`**. It's listed in `.gitignore`, so it's never uploaded.
-3. Use the `:local` versions of the commands, which read that file:
-
-   ```
-   npm run dev:local        (instead of npx wrangler dev)
-   npm run deploy:local     (instead of npm run deploy)
-   npm run tail:local       (instead of npm run tail)
-   ```
-
-Remember that `wrangler.local.jsonc` is a separate copy: if you change a setting in `wrangler.jsonc`, change it there too.
-
-**Several Workers ([Option C](#option-c-several-workers-one-per-app-or-database))?** The same idea works: copy `wrangler.multi-example.jsonc` to **`wrangler.multi.local.jsonc`** (also never uploaded), put your real settings in it, and add `--env <name>` after `--`:
-
-```
-npm run dev:multi:local -- --env dashboard-app
-npm run deploy:multi:local -- --env dashboard-app
-npm run tail:multi:local -- --env dashboard-app
-```
-
-Leave off `-- --env <name>` for the main Worker.
+**Publishing your own copy of this project?** To keep your Oracle hostname out of it, see [Keeping your address out of a public repository](#keeping-your-address-out-of-a-public-repository).
 
 To watch live traffic and errors while you click around your site:
 
@@ -778,22 +795,6 @@ It needs a **read-only Cloudflare API token** (one-time setup):
 
 The numbers come from Cloudflare's analytics, so they can lag a few minutes and are close estimates on busy days.
 
-### After an ORDS or APEX upgrade
-
-If you hide App Builder or use `ALLOW_PATHS`, run this once after Oracle upgrades ORDS or APEX on your database (the APEX version is in App Builder's footer):
-
-```
-npm run probe:partial-upload -- <your app id>
-```
-
-**Why:** those settings check form submits as they stream through to your database, and cut off any that are refused just before the end. That's only safe because ORDS waits for a whole submit before acting on it. This checks it still does.
-
-**What it does:** sends five test submits for your app straight to your database's own address (from `ORIGIN_HOST`, plus `ORIGIN_SECRET` if you use one; it prints neither). One is complete, four are deliberately incomplete. They have no APEX session, so nothing in your app changes. It takes about 90 seconds.
-
-**What you should see:** `OK so far`: the complete one answered, the incomplete ones `waited, then gave up` with no answer. Then run the SQL it prints in your database: only `COMPLETE` may appear, or no rows at all.
-
-**If it says `WARNING`, or the SQL shows any other row,** your database acted on an incomplete submit. Until that's understood, don't rely on hiding App Builder or `ALLOW_PATHS` for form submits, and please report it privately ([SECURITY.md](SECURITY.md)).
-
 ---
 
 ## Troubleshooting
@@ -812,9 +813,6 @@ Something else on your computer is using port 8799. Pick another number: in `wra
 
 **"This site isn't set up yet: ORIGIN_HOST must be set…"**
 `ORIGIN_HOST` in `wrangler.jsonc` is empty, or set to your own domain instead of the Oracle one. Fix it as in [Step 5](#step-5-put-your-address-into-wranglerjsonc), then deploy again. With the Deploy button, edit `wrangler.jsonc` in your copy of the project on GitHub/GitLab.
-
-**Deploy fails with an error saying `ORIGIN_HOST` is already in use (or already a secret)**
-An older version of this project stored `ORIGIN_HOST` as a Cloudflare secret, and a secret and a setting can't share a name. Remove the old secret once with `npx wrangler secret delete ORIGIN_HOST` (add `--env <name>` for each environment), then deploy again.
 
 **"Not found" for App Builder, Database Actions or the ORDS landing page**
 If you've switched on entries in `BLOCK_PATHS`, that's the admin-tools block list doing its job. Use your database's own `…oraclecloudapps.com` address for those tools, or change `BLOCK_PATHS` (see [Hiding admin tools](#hiding-admin-tools)). If one of **your own apps** shows "Not found", check it isn't matched by an entry in `BLOCK_PATHS`; `npm run tail` shows a `Blocked …` line for every blocked request.
@@ -878,17 +876,15 @@ Every request reaches Oracle from Cloudflare's network, so **IP allow-lists (Acc
 
 ### 4. Your Oracle hostname is replaced in text responses
 
-This is the **`REWRITE_PAGE_LINKS`** setting (on by default). To keep visitors on your domain, the Worker replaces the Oracle hostname with yours in every HTML, JSON, CSS, JavaScript, XML and plain-text response, wherever it appears: full URLs (including JSON-, JavaScript-, URL- and HTML-entity-encoded ones) and the hostname on its own. If your **data** contains that hostname on purpose (for example a REST API returning a record that stores the Oracle URL), the reader will see your domain instead.
+`REWRITE_PAGE_LINKS` (on by default) replaces the Oracle hostname with your domain in HTML, JSON, CSS, JavaScript, XML and text responses. If your **data** contains that hostname on purpose (e.g. a REST API returning a stored Oracle URL), readers see your domain instead.
 
-**It depends on recognising how APEX writes links.** APEX escapes URLs differently depending on where they appear in a page, and the Worker recognises the forms APEX uses today. A future APEX version could introduce a new one; App Builder's **Run Application** button was found this way. If a link ever escapes to `…oraclecloudapps.com`, it still works, but the visitor leaves your domain. Please report it as an issue, with the page it happened on.
+It recognises the ways APEX writes links today; a future APEX version could add a new one. If a link ever points at `…oraclecloudapps.com`, it still works but takes the visitor off your domain: please report it as an issue, with the page it happened on.
 
-Set `"REWRITE_PAGE_LINKS": false` to turn this off. Redirects are still rewritten and cookies still kept on your domain, so the site keeps working, but links APEX writes into pages will point at the Oracle hostname.
+`"REWRITE_PAGE_LINKS": false` turns it off. Redirects and cookies are still handled, but links inside pages then point at the Oracle hostname.
 
 ### 5. Large text responses use more memory
 
-Text responses are read into memory so the hostname can be replaced, while images and other files stream straight through. (With both `REWRITE_PAGE_LINKS` and `USE_ORACLE_CDN` set to `false`, everything streams straight through.)
-
-To protect the Worker's memory, **text responses over 5 MB are passed through without rewriting**. For a large JSON or XML export this usually doesn't matter, but any Oracle-hostname links inside it will stay as they are.
+Text responses are read into memory so the hostname can be replaced; images and other files stream straight through. To protect the Worker's memory, **text responses over 5 MB are passed through unchanged**, so any Oracle-hostname links inside them stay as they are.
 
 ### 6. Free plan limits
 
@@ -937,7 +933,7 @@ Cabin also receives screen width, page load time, time on page and scroll depth,
 - **Visitors can't send forwarding headers** (`X-Forwarded-Host`, `X-Original-URL` and similar) through to your database; only the Worker sets those.
 - **Requests only ever go to your `ORIGIN_HOST`.** The Worker never lets the requested path pick a different site, even for tricky paths like `//other.site/` or `/\other.site/`.
 - **Cross-site request forgery protection stays on.** Only form posts from your own domain are presented to ORDS as same-site; posts started by any other website are passed on unchanged so ORDS can reject them.
-- **Logs:** Cloudflare's Workers logs (on by default here) record request URLs, which for APEX include session IDs (`?session=…`). A session ID alone can't take over a login, because the login cookie is also needed. To stop recording them, set `"observability": { "enabled": false }` in `wrangler.jsonc`.
+- **Logs:** the Cloudflare dashboard keeps only the Worker's own log lines (blocked requests, database errors, alerts), not a record of every request. Those records would hold full URLs, which for APEX include session IDs (`?session=…`). `npm run tail` still shows every request live. To store every request as well, e.g. while chasing a problem, set `"invocation_logs": true` under `"observability"` in `wrangler.jsonc` and redeploy; to store nothing at all, set `"enabled": false`.
 
 ---
 
@@ -978,19 +974,46 @@ It takes about a second and needs no Cloudflare account or database: each test r
 | `allow-paths.test.js` | `ALLOW_PATHS`: only the listed apps, including their submits and AJAX calls; other apps refused however they're named |
 | `hardening.test.js` | HTTPS redirect, header stripping, cache bypass, errors, large and non-UTF-8 bodies |
 | `alert-ntfy.test.js` | `ALERT_NTFY`: one alert per outage window, sent in the background, never naming the database or breaking the site |
+| `maintenance.test.js` | `MAINTENANCE`: off by default; page for visitors, plain 503 for AJAX and APIs, database never contacted; allowed IPs and IPv4/IPv6 ranges get in |
 | `error-page.test.js` | `ERROR_PAGE`: shown only to page visits when the database is down; AJAX, submits and APIs keep the plain error; own message escaped |
 | `origin-secret.test.js` | `ORIGIN_SECRET`: sent only to the database, never to visitors or the CDN; visitors' own copies removed; bad values refused |
-| `analytics.test.js` | `ANALYTICS`: off unless "cabin" is listed, added once to app pages only, never to admin tools, localhost or errors |
+| `analytics.test.js` | `ANALYTICS`: off unless Cabin is switched on (object, list or text form); added once to app pages only, never to admin tools, localhost or errors; Cabin's `customDomain`, with a safe fallback |
 
 **GitHub Actions** (`.github/workflows/test.yml`) runs `npm ci`, `npm test` and a build check (`npx wrangler deploy --dry-run`) on every push and pull request. A red ✗ on a commit or pull request means something broke. Nothing is deployed and no secrets are needed.
 
-If you fix a bug, please add a test that fails without your fix.
-
-Keep your own database address out of commits: leave `"ORIGIN_HOST": ""` in `wrangler.jsonc` and use a gitignored `wrangler.local.jsonc` (see [Keeping your address out of a public repository](#keeping-your-address-out-of-a-public-repository)).
+If you fix a bug, please add a test that fails without your fix. Keep your own database address out of commits (see below).
 
 **Found a security problem?** Please report it privately, not in a public issue: see [SECURITY.md](SECURITY.md).
 
 By submitting a contribution you agree it's licensed under the same licence as the project (Apache 2.0, section 5).
+
+### Keeping your address out of a public repository
+
+Only needed if you publish your own copy of this project (or contribute back) and don't want your `oraclecloudapps.com` hostname visible. Keep `wrangler.jsonc` with `"ORIGIN_HOST": ""` and put your real settings in a private copy instead:
+
+1. Copy the file:
+   - Windows: `copy wrangler.jsonc wrangler.local.jsonc`
+   - Mac: `cp wrangler.jsonc wrangler.local.jsonc`
+2. Put your hostname (and any other changes) in **`wrangler.local.jsonc`**. It's listed in `.gitignore`, so it's never uploaded.
+3. Use the `:local` versions of the commands, which read that file:
+
+   ```
+   npm run dev:local        (instead of npx wrangler dev)
+   npm run deploy:local     (instead of npm run deploy)
+   npm run tail:local       (instead of npm run tail)
+   ```
+
+Remember that `wrangler.local.jsonc` is a separate copy: if you change a setting in `wrangler.jsonc`, change it there too.
+
+**Several Workers ([Option C](#option-c-several-workers-one-per-app-or-database))?** The same idea works: copy `wrangler.multi-example.jsonc` to **`wrangler.multi.local.jsonc`** (also never uploaded), put your real settings in it, and add `--env <name>` after `--`:
+
+```
+npm run dev:multi:local -- --env dashboard-app
+npm run deploy:multi:local -- --env dashboard-app
+npm run tail:multi:local -- --env dashboard-app
+```
+
+Leave off `-- --env <name>` for the main Worker.
 
 ---
 

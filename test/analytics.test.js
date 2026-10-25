@@ -1,5 +1,6 @@
-// ANALYTICS: Cabin's script is added to app pages only when "cabin" is listed, never to admin tools,
+// ANALYTICS: Cabin's script is added to app pages only when Cabin is switched on, never to admin tools,
 // local testing, errors, fragments or non-HTML, never twice, and without the worker contacting Cabin.
+// With { "cabin": { "customDomain": ... } } it loads from your own subdomain instead.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { worker, settings, fakeFetch, respondWith, request, LOCAL, silenceLogs } from "./helpers.js";
@@ -87,4 +88,51 @@ test("not added twice when the page already includes Cabin", async () => {
   const body = `<body><script async defer src="https://scripts.withcabin.com/hello.js"></script></body>`;
   const { text } = await render({ body });
   assert.equal(text, body);
+});
+
+// --- The object form: { "cabin": { "customDomain": "..." } }
+
+const CUSTOM_TAG = '<script async defer src="https://cabin.example.com/hello.js"></script>';
+const withTag = (tag) => `<html><head></head><body><p>App</p>${tag}</body></html>`;
+
+test("the object form switches Cabin on, with the standard script unless a customDomain is given", async () => {
+  for (const analytics of [{ cabin: {} }, { cabin: true }, { Cabin: {} }, { cabin: { customDomain: "" } }, { cabin: { customDomain: "  " } }]) {
+    assert.equal((await render({ analytics })).text, withTag(TAG), JSON.stringify(analytics));
+  }
+});
+
+test("customDomain loads Cabin's script from your own subdomain", async () => {
+  for (const analytics of [{ cabin: { customDomain: "cabin.example.com" } }, { cabin: { customDomain: " CABIN.Example.com " } }]) {
+    assert.equal((await render({ analytics })).text, withTag(CUSTOM_TAG), JSON.stringify(analytics));
+  }
+});
+
+test("the same JSON typed as text (Cloudflare dashboard) works", async () => {
+  assert.equal((await render({ analytics: '{"cabin":{"customDomain":"cabin.example.com"}}' })).text, withTag(CUSTOM_TAG));
+  assert.equal((await render({ analytics: ' ["cabin"] ' })).text, withTag(TAG));
+  assert.equal((await render({ analytics: "{not json" })).text, PAGE, "unreadable JSON: nothing added");
+});
+
+test("off in the object form: empty, false, or no cabin key", async () => {
+  for (const analytics of [{}, { cabin: false }, { cabin: "false" }, { cabin: null }, { google: {} }]) {
+    assert.equal((await render({ analytics })).text, PAGE, JSON.stringify(analytics));
+  }
+});
+
+test("a customDomain that isn't a hostname falls back to the standard script", async () => {
+  for (const customDomain of ["https://cabin.example.com/hello.js", "cabin example.com", "cabin", "cabin.example.com/x", "<script>"]) {
+    assert.equal((await render({ analytics: { cabin: { customDomain } } })).text, withTag(TAG), customDomain);
+  }
+});
+
+test("not added twice when the page already loads Cabin from the custom domain", async () => {
+  const body = `<body>${CUSTOM_TAG}</body>`;
+  assert.equal((await render({ body, analytics: { cabin: { customDomain: "cabin.example.com" } } })).text, body);
+});
+
+test("the custom domain still never makes the worker contact Cabin, and admin tools stay untracked", async () => {
+  const analytics = { cabin: { customDomain: "cabin.example.com" } };
+  const { calls } = await render({ analytics });
+  assert.equal(calls.length, 1);
+  assert.equal((await render({ analytics, path: "/ords/r/apex/app-builder/apps" })).text, PAGE);
 });

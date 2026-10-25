@@ -56,6 +56,9 @@
       "ERROR_PAGE": {
         "description": "What visitors see while your database can't be reached (e.g. an Always Free database that has stopped itself): a \"Temporarily unavailable\" page that retries by itself. Leave as `true` for the standard message, type your own message to replace it, or `false` for none."
       },
+      "MAINTENANCE": {
+        "description": "Maintenance mode, e.g. while you upgrade APEX: everyone sees a \"Down for maintenance\" page and your database isn't contacted. **Leave as `false`** (normal). Set to `true` for the standard message, or type your own, e.g. `Upgrading APEX, back by 3pm`."
+      },
       "BLOCK_PATHS": {
         "description": "Hides admin tools (App Builder, Database Actions...) on your domain; you keep using them on your `oraclecloudapps.com` address. **Recommended:** enter `/ords/r/apex, /ords/apex, /ords/apex_admin, /ords/sql-developer, /ords/*/_sdw, /ords/_, /ords/*/_, /ords/*/sign-in, /ords/*/soda, /adb, /graphstudio, /oml, /omlusers` (if `/ords/_` is included, change ROOT_REDIRECT away from `/ords/`). Leave empty to hide nothing."
       },
@@ -63,7 +66,7 @@
         "description": "Only serve these apps and APIs on your domain; everything else returns Not found. For each APEX app enter its address **and** its number, e.g. `/ords/r/myworkspace/myapp, /ords/r/myworkspace/100`. Leave empty to serve everything (apart from BLOCK_PATHS)."
       },
       "ANALYTICS": {
-        "description": "Enter `cabin` to add [Cabin](https://withcabin.com) analytics to your app pages (add your domain in Cabin first). Leave empty for none. Cabin is the only analytics service supported."
+        "description": "Enter `cabin` to add [Cabin](https://withcabin.com) analytics to your app pages (add your domain in Cabin first). Leave empty for none. Cabin is the only analytics service supported. To load Cabin from your own subdomain (past ad-blockers; Cabin Plus/Scale plans), enter `{\"cabin\":{\"customDomain\":\"cabin.yourdomain.com\"}}` instead (see the README)."
       }
     }
   }

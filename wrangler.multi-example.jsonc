@@ -3,7 +3,8 @@
   "name": "pretius-ords-cf-proxy",
   "main": "src/index.js",
   "compatibility_date": "2026-10-01",
-  "observability": { "enabled": true },
+  // Dashboard logs: the Worker's own lines only, not every request (whose URLs include APEX session IDs).
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } },
 
   // Local testing ("npx wrangler dev --env <name>") runs at http://localhost:8799. "host" must match "port",
   // or with custom domains configured, local testing acts as if it were your real domain and breaks.
@@ -29,7 +30,7 @@
     "REWRITE_PAGE_LINKS": true,
     "USE_ORACLE_CDN": true,
     "ERROR_PAGE": true,
-    "ANALYTICS": [],
+    "ANALYTICS": {},
     "BLOCK_PATHS": ["/ords/r/apex", "/ords/apex", "/ords/apex_admin", "/ords/sql-developer", "/ords/*/_sdw", "/ords/_", "/ords/*/_", "/ords/*/sign-in", "/ords/*/soda", "/adb", "/graphstudio", "/oml", "/omlusers"],
     "ALLOW_PATHS": []
   },
@@ -45,7 +46,8 @@
         "REWRITE_PAGE_LINKS": true,
         "USE_ORACLE_CDN": true,
         "ERROR_PAGE": true,
-        "ANALYTICS": ["cabin"],
+        // customDomain stays "" unless you use Cabin's "Bypass Ad-Blockers" feature (see README).
+        "ANALYTICS": { "cabin": { "customDomain": "" } },
         "BLOCK_PATHS": ["/ords/r/apex", "/ords/apex", "/ords/apex_admin", "/ords/sql-developer", "/ords/*/_sdw", "/ords/_", "/ords/*/_", "/ords/*/sign-in", "/ords/*/soda", "/adb", "/graphstudio", "/oml", "/omlusers"],
         "ALLOW_PATHS": ["/ords/r/myworkspace/dashboard", "/ords/r/myworkspace/200"]
       }
@@ -59,7 +61,7 @@
         "REWRITE_PAGE_LINKS": true,
         "USE_ORACLE_CDN": true,
         "ERROR_PAGE": true,
-        "ANALYTICS": [],
+        "ANALYTICS": {},
         "BLOCK_PATHS": ["/ords/r/apex", "/ords/apex", "/ords/apex_admin", "/ords/sql-developer", "/ords/*/_sdw", "/ords/_", "/ords/*/_", "/ords/*/sign-in", "/ords/*/soda", "/adb", "/graphstudio", "/oml", "/omlusers"],
         "ALLOW_PATHS": []
       }

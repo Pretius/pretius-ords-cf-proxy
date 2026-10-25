@@ -128,6 +128,15 @@ export default {
       return Response.redirect(incoming.toString(), 301);
     }
 
+    // MAINTENANCE: everyone except MAINTENANCE_ALLOW_IPS gets a "Down for maintenance" answer, without the
+    // database being contacted (so no alerts either). Allowed visitors use the site as normal, to check it.
+    const maintenance = maintenanceMessage(env.MAINTENANCE);
+    if (maintenance !== null && !ipInList(request.headers.get("cf-connecting-ip"), parseList(env.MAINTENANCE_ALLOW_IPS))) {
+      if (isPageVisit(request)) return errorPage(maintenance, local, { title: "Down for maintenance" });
+      const headers = { "content-type": "text/plain", "cache-control": "no-store", "retry-after": String(ERROR_PAGE_RETRY_SECONDS) };
+      return new Response("Down for maintenance", { status: 503, headers });
+    }
+
     if (incoming.pathname === "/" && env.ROOT_REDIRECT) {
       try {
         return Response.redirect(new URL(env.ROOT_REDIRECT, incoming).toString(), 302);
@@ -304,8 +313,8 @@ export default {
 
     const rewritePageLinks = isOn(env.REWRITE_PAGE_LINKS);
     const useCdn = isOn(env.USE_ORACLE_CDN);
-    const addCabin = parseList(env.ANALYTICS).map((name) => name.toLowerCase()).includes("cabin") &&
-      upstream.status === 200 && !local && !isBlocked(incoming, ADMIN_PATHS);
+    const cabin = parseAnalytics(env.ANALYTICS).cabin;
+    const addCabin = Boolean(cabin) && upstream.status === 200 && !local && !isBlocked(incoming, ADMIN_PATHS);
     const contentType = (responseHeaders.get("content-type") ?? "").toLowerCase();
     // Only UTF-8 text is rewritten: decoding another charset as UTF-8 would corrupt it.
     const charset = /charset=["']?([^;"'\s]+)/.exec(contentType)?.[1];
@@ -336,7 +345,7 @@ export default {
     }
     if (useCdn) body = await useOracleCdn(body);
     if (rewritePageLinks) body = rewriteOriginHost(body, originHost, proxyHost, incoming.protocol.slice(0, -1));
-    if (addCabin && contentType.startsWith("text/html")) body = injectCabin(body);
+    if (addCabin && contentType.startsWith("text/html")) body = injectCabin(body, cabin.host);
 
     responseHeaders.delete("content-length");
     return new Response(body, { status: upstream.status, statusText: upstream.statusText, headers: responseHeaders });
@@ -428,12 +437,22 @@ const APEX_ICON = `<svg class="icon" xmlns="http://www.w3.org/2000/svg" width="4
 // the page reloads itself so visitors get back in once the database answers.
 // "Technical details" say what kind of failure it was, when, and Cloudflare's request ID. Never the database's
 // hostname or the raw error: either would tell anyone where to reach the database directly, past this Worker.
-function errorPage(message, local, { problem, ray }) {
+// Without a `problem` (MAINTENANCE) there are no technical details.
+function errorPage(message, local, { problem, ray, title = "Temporarily unavailable" }) {
   const details = [
     ["Problem", problem],
     ["Time (UTC)", utcNow()],
     ...(ray ? [["Cloudflare Ray ID", ray]] : []),
   ];
+  const detailsHtml = problem
+    ? `<details>
+<summary>Technical details</summary>
+<dl>
+${details.map(([name, value]) => `<dt>${name}</dt><dd>${escapeHtml(value)}</dd>`).join("\n")}
+</dl>
+<p class="muted">If you report this problem, please include these details.</p>
+</details>`
+    : "";
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -441,7 +460,7 @@ function errorPage(message, local, { problem, ray }) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="${ERROR_PAGE_RETRY_SECONDS}">
 <meta name="robots" content="noindex">
-<title>Temporarily unavailable</title>
+<title>${escapeHtml(title)}</title>
 <style>
 :root { color-scheme: light dark; --bg: #f4f5f7; --card: #ffffff; --text: #1f2328; --muted: #59636e; }
 @media (prefers-color-scheme: dark) { :root { --bg: #0f1216; --card: #181c22; --text: #e6edf3; --muted: #9aa3ad; } }
@@ -464,16 +483,10 @@ dd { margin: 0; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; 
 <body>
 <main>
 ${APEX_ICON}
-<h1>Temporarily unavailable</h1>
+<h1>${escapeHtml(title)}</h1>
 <p>${escapeHtml(message)}</p>
 <p class="muted">This page will try again by itself every ${ERROR_PAGE_RETRY_SECONDS} seconds.</p>
-<details>
-<summary>Technical details</summary>
-<dl>
-${details.map(([name, value]) => `<dt>${name}</dt><dd>${escapeHtml(value)}</dd>`).join("\n")}
-</dl>
-<p class="muted">If you report this problem, please include these details.</p>
-</details>
+${detailsHtml}
 </main>
 </body>
 </html>
@@ -485,6 +498,57 @@ ${details.map(([name, value]) => `<dt>${name}</dt><dd>${escapeHtml(value)}</dd>`
   };
   if (!local) headers["strict-transport-security"] = HSTS;
   return new Response(html, { status: 503, headers });
+}
+
+// --- Maintenance (MAINTENANCE, MAINTENANCE_ALLOW_IPS) ---
+const DEFAULT_MAINTENANCE_MESSAGE = "We're carrying out planned maintenance. Please try again shortly.";
+
+// MAINTENANCE: null when off (missing, blank, false...), otherwise the message to show. On (true, yes...) uses
+// the standard message; any other text replaces it. Unlike the other on/off settings it defaults to off.
+function maintenanceMessage(value) {
+  const text = String(value ?? "").trim();
+  if (!text || ["false", "0", "no", "off"].includes(text.toLowerCase())) return null;
+  return ["true", "1", "yes", "on"].includes(text.toLowerCase()) ? DEFAULT_MAINTENANCE_MESSAGE : text;
+}
+
+// Whether `ip` (Cloudflare's visitor address) matches an entry: a single IPv4/IPv6 address, or a range such as
+// "203.0.113.0/24" or "2001:db8:1234:5678::/64" (home IPv6 addresses often change within their range).
+// Unusable entries are logged and never match.
+function ipInList(ip, list) {
+  const visitor = parseIp(ip);
+  if (!visitor) return false;
+  return list.some((entry) => {
+    const [address, bitsText, extra] = entry.split("/");
+    const range = parseIp(address);
+    const width = range?.v6 ? 128 : 32;
+    const bits = bitsText === undefined ? width : Number(bitsText);
+    if (!range || extra !== undefined || !/^\d{1,3}$/.test(bitsText ?? String(width)) || bits > width) {
+      console.log(`MAINTENANCE_ALLOW_IPS: "${entry}" isn't an IP address or range; ignored`);
+      return false;
+    }
+    if (range.v6 !== visitor.v6) return false;
+    const shift = BigInt(width - bits);
+    return visitor.value >> shift === range.value >> shift;
+  });
+}
+
+// An IPv4 or IPv6 address as { v6, value } (value a BigInt), or null. Brackets around IPv6 are allowed.
+function parseIp(text) {
+  const ip = String(text ?? "").trim().replace(/^\[(.*)\]$/, "$1");
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
+    const parts = ip.split(".").map(Number);
+    if (parts.some((p) => p > 255)) return null;
+    return { v6: false, value: parts.reduce((sum, p) => (sum << 8n) + BigInt(p), 0n) };
+  }
+  if (!/^[0-9a-f:]+$/i.test(ip) || (ip.match(/::/g) ?? []).length > 1) return null;
+  const [head, tail] = ip.includes("::") ? ip.split("::") : [ip, null];
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const missing = 8 - left.length - right.length;
+  if (tail === null ? missing !== 0 : missing < 1) return null;
+  const groups = [...left, ...Array(tail === null ? 0 : missing).fill("0"), ...right];
+  if (groups.some((g) => !/^[0-9a-f]{1,4}$/i.test(g))) return null;
+  return { v6: true, value: groups.reduce((sum, g) => (sum << 16n) + BigInt(parseInt(g, 16)), 0n) };
 }
 
 // "2026-10-16 14:32:07"
@@ -1139,20 +1203,52 @@ function byteSearch(pattern) {
 const findCrlfCrlf = byteSearch(CRLF_CRLF);
 
 // --- Analytics (ANALYTICS) ---
-// "cabin" (withcabin.com) is the only analytics service supported; other names are ignored. Its script
-// loads from Cabin and reports straight to Cabin, so tracking never costs Worker requests.
-const CABIN_SCRIPT = '<script async defer src="https://scripts.withcabin.com/hello.js"></script>';
+// Cabin (withcabin.com) is the only analytics service supported; other names are ignored. Its script loads
+// from Cabin and reports straight to Cabin, so tracking never costs Worker requests.
+const CABIN_HOST = "scripts.withcabin.com";
 
 // Admin tools are never tracked, whether or not BLOCK_PATHS hides them: only visitors' use of your apps counts.
 const ADMIN_PATHS = parseBlockPaths(["/ords/r/apex", "/ords/apex", "/ords/apex_admin", "/ords/sql-developer", "/ords/*/_sdw", "/ords/_", "/ords/*/_", "/ords/*/sign-in", "/ords/*/soda", "/adb", "/graphstudio", "/oml", "/omlusers"]);
 
+// The analytics to add, from ANALYTICS: { cabin: { host } } when Cabin is on, {} when not. Accepted forms:
+//   { "cabin": { "customDomain": "cabin.example.com" } }   Cabin, its script from your own subdomain
+//   { "cabin": {} }, { "cabin": true }                     Cabin, standard script ("cabin": false = off)
+//   ["cabin"], or "cabin" as text (dashboard)              Cabin, standard script (the older list form)
+// The same JSON typed in the dashboard as text works too. A customDomain that isn't a plain hostname is logged
+// and the standard script used, so analytics never silently stop.
+function parseAnalytics(value) {
+  let setting = value;
+  if (typeof setting === "string" && /^\s*[[{]/.test(setting)) {
+    try {
+      setting = JSON.parse(setting);
+    } catch {
+      console.log("ANALYTICS looks like JSON but can't be read; no analytics added");
+      return {};
+    }
+  }
+  let cabin;
+  if (setting && typeof setting === "object" && !Array.isArray(setting)) {
+    const key = Object.keys(setting).find((name) => name.trim().toLowerCase() === "cabin");
+    cabin = key === undefined ? undefined : setting[key];
+  } else if (parseList(setting).some((name) => name.toLowerCase() === "cabin")) {
+    cabin = {};
+  }
+  if (cabin === undefined || cabin === null || cabin === false || !isOn(cabin)) return {};
+  const domain = typeof cabin === "object" ? String(cabin.customDomain ?? "").trim() : "";
+  if (!domain) return { cabin: { host: CABIN_HOST } };
+  const host = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(domain) ? domain.toLowerCase() : "";
+  if (!host) console.log(`ANALYTICS: Cabin's customDomain "${domain}" isn't a hostname (like cabin.example.com); using ${CABIN_HOST}`);
+  return { cabin: { host: host || CABIN_HOST } };
+}
+
 // Add Cabin's tag before the last </body>. Pages without one (fragments, partial responses) are left alone,
-// as are pages that already include Cabin themselves, so visits are never counted twice.
-function injectCabin(html) {
-  if (html.includes("scripts.withcabin.com")) return html;
+// as are pages that already include Cabin themselves (from Cabin or your custom domain), so visits are never
+// counted twice.
+function injectCabin(html, host) {
+  if (html.includes(CABIN_HOST) || html.includes(`//${host}/hello.js`)) return html;
   const at = html.toLowerCase().lastIndexOf("</body>");
   if (at === -1) return html;
-  return html.slice(0, at) + CABIN_SCRIPT + html.slice(at);
+  return html.slice(0, at) + `<script async defer src="https://${host}/hello.js"></script>` + html.slice(at);
 }
 
 // On/off settings default to on. Values typed in the dashboard or on the setup page arrive as text, so
