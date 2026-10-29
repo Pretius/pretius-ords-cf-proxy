@@ -15,7 +15,7 @@ Your users only ever see your domain. Logins, APEX pages, and REST APIs all work
 - **Start here:** [What this is (and isn't)](#what-this-is-and-isnt) · [Is it suitable for production?](#is-it-suitable-for-production) · [Three ways to set it up](#three-ways-to-set-it-up)
 - **Set it up:** [Option A: Deploy button](#option-a-deploy-to-cloudflare-button) · [Option B: Step by step](#option-b-step-by-step) · [Option C: Several Workers](#option-c-several-workers-one-per-app-or-database) · [Your domain isn't on Cloudflare yet?](#your-domain-isnt-on-cloudflare-yet)
 - **Settings:** [Where the bare address goes](#where-the-bare-address-goes) · [Hiding admin tools](#hiding-admin-tools) · [Serving only some apps](#serving-only-some-apps) · [Making the proxy the only way in](#making-the-proxy-the-only-way-in) · [Oracle's APEX CDN](#saving-requests-oracles-apex-cdn) · [When the database is down](#when-the-database-is-down) · [Notifications](#getting-a-notification) · [Maintenance mode](#maintenance-mode) · [Analytics](#analytics-optional)
-- **Running it:** [Changing things later](#changing-things-later) · [Checking your usage](#checking-your-usage) · [Troubleshooting](#troubleshooting)
+- **Running it:** [Changing things later](#changing-things-later) · [Checking your usage](#checking-your-usage) · [Removing a Worker](#removing-a-worker) · [Troubleshooting](#troubleshooting)
 - **Reference:** [Known issues](#known-issues) · [Security notes](#security-notes) · [How it works](#how-it-works-for-the-curious) · [For contributors](#for-contributors) · [Licence](#licence)
 
 ## What this is (and isn't)
@@ -362,7 +362,7 @@ From then on, after changing `wrangler.jsonc`, you only need the line for the Wo
 npx wrangler dev --env dashboard-app        (try it locally, at http://localhost:8799)
 npx wrangler deploy --env dashboard-app     (put your changes live)
 npx wrangler tail --env dashboard-app       (watch live logs)
-npx wrangler delete --env dashboard-app     (remove that Worker from Cloudflare)
+npm run undeploy -- --env dashboard-app     (remove that Worker from Cloudflare)
 ```
 
 ### Two rules that catch people out
@@ -795,6 +795,22 @@ It needs a **read-only Cloudflare API token** (one-time setup):
 
 The numbers come from Cloudflare's analytics, so they can lag a few minutes and are close estimates on busy days.
 
+### Removing a Worker
+
+To delete your Worker from Cloudflare (for example, a test you no longer need):
+
+```
+npm run undeploy
+```
+
+It first shows which Worker it's about to delete and its domain, then asks you to confirm. To see that without deleting anything, add `-- --dry-run`.
+
+- **Your site stops working** on your domain and on its `workers.dev` address. Afterwards, check your domain's **DNS** → **Records** in the Cloudflare dashboard and delete any record left over for that address (e.g. `apex`).
+- **Your database isn't touched.** Nothing changes on Oracle Cloud, and your apps still work on the `oraclecloudapps.com` address.
+- **Your files stay as they are**, so `npm run deploy` puts it back within a minute or two.
+
+**Several Workers ([Option C](#option-c-several-workers-one-per-app-or-database))?** Say which one: `npm run undeploy -- --env reports-app`. Without `--env` it refuses, so you can't delete the wrong one by accident; to delete the main Worker, use `npm run undeploy -- --main`. If another settings file deploys the same Worker (the same `"name"`), it warns you: it's deleted whichever file you deployed it from.
+
 ---
 
 ## Troubleshooting
@@ -1001,6 +1017,7 @@ Only needed if you publish your own copy of this project (or contribute back) an
    npm run dev:local        (instead of npx wrangler dev)
    npm run deploy:local     (instead of npm run deploy)
    npm run tail:local       (instead of npm run tail)
+   npm run undeploy:local   (instead of npm run undeploy)
    ```
 
 Remember that `wrangler.local.jsonc` is a separate copy: if you change a setting in `wrangler.jsonc`, change it there too.
@@ -1011,9 +1028,10 @@ Remember that `wrangler.local.jsonc` is a separate copy: if you change a setting
 npm run dev:multi:local -- --env dashboard-app
 npm run deploy:multi:local -- --env dashboard-app
 npm run tail:multi:local -- --env dashboard-app
+npm run undeploy:multi:local -- --env dashboard-app
 ```
 
-Leave off `-- --env <name>` for the main Worker.
+Leave off `-- --env <name>` for the main Worker (except with `undeploy:multi:local`, which needs `-- --main` instead).
 
 ---
 
