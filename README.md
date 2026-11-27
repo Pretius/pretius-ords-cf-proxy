@@ -60,7 +60,7 @@ So it's a **reverse proxy**, like nginx would be, but without a server, and with
 
 1. **Use the paid Workers plan ($5/month).** The free plan caps you at 100,000 requests a day, after which visitors get an error page until midnight UTC, and it allows only 10 ms of processing per request. Rewriting a very large page can go over that and fail. The paid plan gives 10 million requests a month and far more processing time.
 2. **Switch on [`BLOCK_PATHS`](#hiding-admin-tools)** so App Builder and your database's sign-in pages aren't on your public domain.
-3. **Test your own apps through the Worker**: sign-in, file uploads and downloads, reports, emails, and anything that builds its own links. Start on your own computer (`npx wrangler dev`, see [Step 6](#step-6-try-it-on-your-own-computer-optional-but-recommended)), then again on your domain once it's deployed.
+3. **Test your own apps through the Worker**: sign-in, file uploads and downloads, reports, emails, and anything that builds its own links. Start on your own computer (`npx wrangler dev`, see [Step 7](#step-7-try-it-on-your-own-computer-optional-but-recommended)), then again on your domain once it's deployed.
 4. **Run the [live check](#checking-your-deployment)** against your domain. Nothing should say `FAIL`, and every admin page should say `hidden`.
 5. **Keep APEX's own security switched on.** The Worker isn't a firewall, and your database stays reachable at its Oracle address. Read the [Security notes](#security-notes).
 6. **Add a rate limiting rule and switch off the `workers.dev` address** (see [Security notes](#security-notes)), so nobody can flood the Worker or go around your rules.
@@ -105,7 +105,7 @@ Whichever you pick, first find your database's ORDS address: see [Step 4](#step-
 4. Click **Deploy** and wait for it to finish. Then open your Worker's address. 🎉 **You're live.**
 5. **Save your settings in your copy, too.** In your copy of the project on GitHub/GitLab, open **`wrangler.jsonc`**, click the pencil ✏️, change `"ORIGIN_HOST": ""` to `"ORIGIN_HOST": "<your hostname>"` (and `ROOT_REDIRECT`, if you changed it), then click **Commit changes**. Cloudflare redeploys from that file after every commit, so without this a later change could reset them ("This site isn't set up yet"). Do the same for any other setting you changed on the setup page.
 6. **Add your own domain (optional, done by hand).** The button can't set this up for you, so add it once the Worker is live:
-   1. Make sure your domain is in Cloudflare and **Active** (see [Your domain isn't on Cloudflare yet?](#your-domain-isnt-on-cloudflare-yet) if it isn't).
+   1. Make sure your domain is in Cloudflare and **Active**. If it isn't, see [Your domain isn't on Cloudflare yet?](#your-domain-isnt-on-cloudflare-yet): either move its DNS to Cloudflare, or use Custom Hostnames there instead of the steps below.
    2. In the [Cloudflare dashboard](https://dash.cloudflare.com/) go to **Workers & Pages → your Worker → Settings → Domains & Routes**.
    3. Click **Add → Custom domain**, type the address you want (e.g. `apex.yourdomain.com`), and click **Add domain**.
    4. Wait a minute or two for Cloudflare to create the certificate, then open `https://apex.yourdomain.com/`.
@@ -120,7 +120,7 @@ Whichever you pick, first find your database's ORDS address: see [Step 4](#step-
 
 ## Option B: Step by step
 
-Nine short steps. You test on your own computer first (Step 6), then put it on the internet (Step 8). Step 9, your own domain, is optional.
+Ten short steps. You test on your own computer first (Step 7), then put it on the internet (Step 9). Step 10, your own domain, is optional.
 
 ### What you need
 
@@ -219,7 +219,37 @@ This takes a minute and downloads Cloudflare's `wrangler` tool into the project.
 
 > **Optional:** you can change `"name": "pretius-ords-cf-proxy"` in `wrangler.jsonc` to something of your own. It becomes part of your free `workers.dev` address. Use lowercase letters, numbers and dashes only.
 
-### Step 6: Try it on your own computer (optional, but recommended)
+### Step 6: Choose where your bare address goes (optional, but recommended)
+
+`ROOT_REDIRECT` decides where visitors are sent when they open just your address, with nothing after it (e.g. `https://apex.yourdomain.com/`). It starts as `/ords/`, the ORDS landing page. Most people want their app instead:
+
+1. Open your app the usual way, on your `oraclecloudapps.com` address (e.g. **Run Application** in App Builder), and look at the address bar:
+
+   ```
+   https://abc123-mydb.adb.eu-frankfurt-1.oraclecloudapps.com/ords/r/myworkspace/myapp/home?session=1234567890
+   ```
+
+2. Keep **only the part from `/ords/`** up to the page name, without `?session=…`:
+
+   ```
+   /ords/r/myworkspace/myapp/home
+   ```
+
+3. In **`wrangler.jsonc`**, find `"ROOT_REDIRECT": "/ords/",`, put your path between the quotes, and save:
+
+   ```jsonc
+   "ROOT_REDIRECT": "/ords/r/myworkspace/myapp/home",
+   ```
+
+✅ Correct: `"ROOT_REDIRECT": "/ords/r/myworkspace/myapp/home",`
+
+❌ Wrong: the whole address, e.g. `"ROOT_REDIRECT": "https://abc123-mydb…oraclecloudapps.com/ords/r/…",`. Visitors would be sent to the Oracle address.
+
+❌ Wrong: keeping `?session=…`. That's your own session ID, so it shouldn't be in a link for everyone.
+
+Skipping this is fine for now, but change it before you [hide admin tools](#hiding-admin-tools): hiding them also hides the ORDS landing page, so `/ords/` would show "Not found". For the other choices (another website, or no redirect), see [Where the bare address goes](#where-the-bare-address-goes).
+
+### Step 7: Try it on your own computer (optional, but recommended)
 
 ```
 npx wrangler dev
@@ -231,13 +261,13 @@ When you see `Ready on http://127.0.0.1:8799`, open this in your browser:
 http://localhost:8799/
 ```
 
-Then open one of your APEX apps through it, e.g. `http://localhost:8799/ords/r/<workspace>/<app>/`, and sign in. **The address bar should still say `localhost:8799`.** (To choose what the bare address shows, see [Where the bare address goes](#where-the-bare-address-goes).)
+Then open one of your APEX apps through it, e.g. `http://localhost:8799/ords/r/<workspace>/<app>/`, and sign in. **The address bar should still say `localhost:8799`.** Opening just `http://localhost:8799/` should take you to the page you chose in Step 6.
 
 > **Recommended next:** once this works, hide App Builder and the other admin tools from your public domain. See [Hiding admin tools](#hiding-admin-tools).
 
 When you're done, go back to the terminal and press **Ctrl + C** to stop it.
 
-### Step 7: Log in to Cloudflare
+### Step 8: Log in to Cloudflare
 
 ```
 npx wrangler login
@@ -245,7 +275,7 @@ npx wrangler login
 
 A browser window opens. Log in to Cloudflare and click **Allow**. Then return to the terminal.
 
-### Step 8: Put it on the internet
+### Step 9: Put it on the internet
 
 ```
 npm run deploy
@@ -265,9 +295,9 @@ Open your address in your browser. 🎉 **You're live.** If you're happy with a 
 
 Whenever you change `wrangler.jsonc` later, run `npm run deploy` again to put the change live.
 
-### Step 9: Use your own domain (optional)
+### Step 10: Use your own domain (optional)
 
-**First, your domain must be in Cloudflare.** In the [Cloudflare dashboard](https://dash.cloudflare.com/), your domain (e.g. `yourdomain.com`) should appear in the list with status **Active**. If it doesn't, follow [Your domain isn't on Cloudflare yet?](#your-domain-isnt-on-cloudflare-yet) first. Your domain can stay registered where you bought it.
+**First, your domain must be in Cloudflare.** In the [Cloudflare dashboard](https://dash.cloudflare.com/), your domain (e.g. `yourdomain.com`) should appear in the list with status **Active**. If it doesn't, see [Your domain isn't on Cloudflare yet?](#your-domain-isnt-on-cloudflare-yet): you can either move its DNS to Cloudflare, or keep it where it is and use Custom Hostnames, which replaces the steps below. Your domain can stay registered where you bought it.
 
 Then:
 
@@ -376,15 +406,77 @@ npm run undeploy -- --env dashboard-app     (remove that Worker from Cloudflare)
 
 ## Your domain isn't on Cloudflare yet?
 
-You **don't** need to buy or move your domain to Cloudflare. It can stay registered wherever you bought it (GoDaddy, Namecheap, 123-reg, IONOS…), and you keep paying for it there. What Cloudflare needs is to **answer DNS for it**, because a Worker can only use domains that are **Active** in your Cloudflare account. You do that by pointing the domain's **nameservers** at Cloudflare. It's free.
+You **don't** need to buy or move your domain to Cloudflare. It can stay registered wherever you bought it (GoDaddy, Namecheap, 123-reg, IONOS…), and you keep paying for it there. There are two ways to use it:
 
-### Before you start
+| | [Option 1: Custom Hostnames](#option-1-custom-hostnames-recommended) (recommended) | [Option 2: Move the domain's DNS](#option-2-move-the-domains-dns-to-cloudflare) |
+|---|---|---|
+| **What changes at your DNS provider** | One **CNAME** record per address | The **nameservers**: all DNS for the domain moves to Cloudflare |
+| **Your website, email and other records** | Untouched | Managed in Cloudflare from then on (copied over for you; check them) |
+| **You also need** | Another domain that's already **Active** in your Cloudflare account (any domain, even a cheap one bought for this) | Nothing else |
+| **Cost** | Free for up to 100 addresses, then $0.10 each a month | Free |
+| **Addresses** | Subdomains only (`apex.yourdomain.com`, not `yourdomain.com`) | Any |
+
+Option 1 suits a domain you can't or don't want to move: a client's, or one whose IT team will add a record but won't hand over the whole domain.
+
+### Option 1: Custom Hostnames (recommended)
+
+Cloudflare calls this **Custom Hostnames** (part of **[Cloudflare for SaaS](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/)**). It's not the same as the Worker **Custom domain** used in [Step 10](#step-10-use-your-own-domain-optional). In these steps:
+
+- **`apex.yourdomain.com`** is the address you want. Its DNS stays where it is.
+- **`yourcfdomain.com`** is a domain that's already **Active** in your Cloudflare account. If you don't have one, **buy a cheap domain just for this**. Buying it from Cloudflare (**Domain Registration** in the dashboard) makes it Active straight away.
+
+**Set up `yourcfdomain.com` (once):**
+
+1. In the [Cloudflare dashboard](https://dash.cloudflare.com/), open **`yourcfdomain.com`** → **SSL/TLS** → **Custom Hostnames**, and turn it on if asked. Cloudflare may ask for a payment method, even though the first 100 addresses are free.
+2. Go to **DNS** → **Records** → **Add record** and add:
+   - **Type:** `AAAA` · **Name:** `apps` · **IPv6 address:** `100::` · **Proxy status:** Proxied (orange cloud)
+
+   This is a placeholder: nothing runs at that address. It just gives other domains something to point at, and your Worker answers instead.
+3. Back in **SSL/TLS** → **Custom Hostnames**, enter `apps.yourcfdomain.com` under **Fallback Origin** and click **Add Fallback Origin**. Wait until it shows **Active**.
+
+**For each address:**
+
+4. In **Custom Hostnames**, click **Add Custom Hostname**, type `apex.yourdomain.com`, leave the other options as they are, and click **Add Custom Hostname**.
+5. **At your DNS provider** (where `yourdomain.com`'s DNS is now, e.g. your registrar), add one record, or ask whoever manages it to:
+   - **Type:** `CNAME` · **Name/Host:** `apex` · **Target/Destination:** `apps.yourcfdomain.com`
+
+   Cloudflare may also show **TXT** records. These are only needed if you want the certificate issued before the CNAME exists, to avoid a few minutes of downtime when replacing an address that's already in use. For a new address, the CNAME is enough.
+6. **Wait** until **Custom Hostnames** shows `apex.yourdomain.com` as **Active**, for both the hostname and the certificate. Usually a few minutes after the CNAME is added.
+7. Connect the Worker to the address with a **route** (not a custom domain). In `wrangler.jsonc`, use one of these `routes` lines instead of the one in Step 10, then deploy again. (Used the Deploy button? Edit `wrangler.jsonc` in your copy on GitHub/GitLab and commit: Cloudflare redeploys it.)
+
+   **A route per address.** Works in every case:
+
+   ```jsonc
+   "routes": [{ "pattern": "apex.yourdomain.com/*", "zone_name": "yourcfdomain.com" }],
+   ```
+
+   Note the `/*` at the end, and `zone_name` instead of `custom_domain`. For each further address, repeat steps 4 to 7 and add it to the list:
+
+   ```jsonc
+   "routes": [
+     { "pattern": "apex.yourdomain.com/*", "zone_name": "yourcfdomain.com" },
+     { "pattern": "apps.anotherdomain.co.uk/*", "zone_name": "yourcfdomain.com" }
+   ],
+   ```
+
+   **One route for every address (`*/*`).** Sends **everything** arriving on `yourcfdomain.com` to this Worker, so further addresses only need steps 4 to 6. Only use it when **both** are true:
+   - `yourcfdomain.com` is used **only** for this. Otherwise your own website and other subdomains there would show ORDS pages too.
+   - **Every** address should go to **this** Worker (one database, one set of settings).
+
+   ```jsonc
+   "routes": [{ "pattern": "*/*", "zone_name": "yourcfdomain.com" }],
+   ```
+
+   The placeholder `apps.yourcfdomain.com` then shows your app too, which is harmless. Need one address on a different Worker ([Option C](#option-c-several-workers-one-per-app-or-database))? Give that Worker a route per address as above: more specific routes win over `*/*`.
+8. Open `https://apex.yourdomain.com/`.
+
+**Undoing it:** delete the CNAME at your DNS provider, the custom hostname in Cloudflare and the route. Nothing else changed.
+
+### Option 2: Move the domain's DNS to Cloudflare
+
+Cloudflare **answers DNS for the domain**, so the domain becomes **Active** in your Cloudflare account. You do that by pointing its **nameservers** at Cloudflare. It's free.
 
 **Everything for that domain will be managed in Cloudflare afterwards**, not just `apex.yourdomain.com`. That includes your website, email and any other subdomains. Cloudflare copies your existing records for you, but **check them** (step 3 below) so nothing stops working.
-
-> **Can't move the whole domain** (for example, it's a client's domain or IT won't allow it)? You can't use your own domain on the Free plan then. The alternatives are Cloudflare's **CNAME setup** (Business plan and above) or **[Cloudflare for SaaS](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/)**, or using the free `workers.dev` address instead.
-
-### Steps
 
 1. In the [Cloudflare dashboard](https://dash.cloudflare.com/), click **Add a domain** (it may be called **Add a site** or **Onboard a domain**). Type your domain, e.g. `yourdomain.com`, without `www.` or `apex.`.
 2. Choose the **Free** plan.
@@ -398,7 +490,7 @@ You **don't** need to buy or move your domain to Cloudflare. It can stay registe
 5. Sign in where you **bought the domain**, find **Nameservers** (sometimes under "DNS" or "Manage domain"), choose **custom nameservers**, and replace the existing ones with Cloudflare's two. Save.
    - If **DNSSEC** is turned on there, **turn it off first**, or the domain may stop working until it's set up again in Cloudflare.
 6. **Wait.** It usually takes from a few minutes to a few hours (occasionally up to 24 hours). Cloudflare emails you, and the domain shows **Active** in the dashboard. Your existing website and email keep working throughout, as long as step 3 was done.
-7. Carry on with adding your domain: [Option A, step 6](#option-a-deploy-to-cloudflare-button) or [Option B, Step 9](#step-9-use-your-own-domain-optional).
+7. Carry on with adding your domain: [Option A, step 6](#option-a-deploy-to-cloudflare-button) or [Option B, Step 10](#step-10-use-your-own-domain-optional).
 
 **Undoing it:** put the old nameservers back at your registrar. Nothing is lost on either side.
 
