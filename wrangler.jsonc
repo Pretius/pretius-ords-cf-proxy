@@ -56,6 +56,16 @@
     //   ""                    -> no redirect; "/" is passed to the database like any other path
     "ROOT_REDIRECT": "/ords/",
 
+    // Optional. Short addresses that send visitors to a longer one, e.g. yourdomain.com/login -> your app's
+    // sign-in page. Each line is "short address": "where it goes" (a path like ROOT_REDIRECT's, or a full
+    // https:// address). Letter case and a trailing slash don't matter. The bare address "/" is set by
+    // ROOT_REDIRECT above, not here. Nothing is added until you uncomment lines. See README, "Short addresses".
+    "REDIRECTS": {
+      // "/login":   "/ords/r/myworkspace/myapp/login",
+      // "/help":    "/ords/r/myworkspace/myapp/help",
+      // "/contact": "/ords/r/myworkspace/myapp/contact-us",
+    },
+
     // Rewrite Oracle-hostname links inside pages (HTML, JSON, JavaScript, CSS, XML) to your domain, in
     // every encoding APEX uses, e.g. App Builder's "Run Application" button. Redirects are always
     // rewritten and cookies kept on your domain regardless. Set to false to pass page content through untouched.

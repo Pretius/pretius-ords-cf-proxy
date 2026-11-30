@@ -1,6 +1,6 @@
 {
   "name": "pretius-ords-cf-proxy",
-  "version": "26.2.0",
+  "version": "26.2.1",
   "private": true,
   "license": "Apache-2.0",
   "author": "Pretius Limited",
@@ -49,6 +49,9 @@
       },
       "ROOT_REDIRECT": {
         "description": "Where visitors go when they open just your domain. Keep `/ords/` (the ORDS landing page) for now; once you know your app's address, enter it to open your app directly, e.g. `/ords/r/myworkspace/myapp/home`."
+      },
+      "REDIRECTS": {
+        "description": "Optional short addresses, e.g. `/login` or `/help`, that send visitors to an APEX page. Leave empty for none. To add some, enter them like `{\"/login\":\"/ords/r/myworkspace/myapp/login\",\"/help\":\"/ords/r/myworkspace/myapp/help\"}` (see the README, \"Short addresses\"). The bare address is set by ROOT_REDIRECT, not here."
       },
       "REWRITE_PAGE_LINKS": {
         "description": "Keeps visitors on your domain by rewriting Oracle-hostname links inside pages. **Leave as `true`.**"

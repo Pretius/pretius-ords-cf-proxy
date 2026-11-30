@@ -1,6 +1,6 @@
 # Pretius ORDS Cloudflare Worker: Custom Domains for Autonomous Database
 
-**Version 26.2.0** · by [Matt Mulvaney](https://www.linkedin.com/in/matt-mulvaney-541a659), Pretius
+**Version 26.2.1** · by [Matt Mulvaney](https://www.linkedin.com/in/matt-mulvaney-541a659), Pretius
 
 Put your **Oracle Autonomous Database** (ORDS, APEX, REST APIs) behind **your own web address**, for free, using a Cloudflare Worker.
 
@@ -14,7 +14,7 @@ Your users only ever see your domain. Logins, APEX pages, and REST APIs all work
 
 - **Start here:** [What this is (and isn't)](#what-this-is-and-isnt) · [Is it suitable for production?](#is-it-suitable-for-production) · [Three ways to set it up](#three-ways-to-set-it-up)
 - **Set it up:** [Option A: Deploy button](#option-a-deploy-to-cloudflare-button) · [Option B: Step by step](#option-b-step-by-step) · [Option C: Several Workers](#option-c-several-workers-one-per-app-or-database) · [Your domain isn't on Cloudflare yet?](#your-domain-isnt-on-cloudflare-yet)
-- **Settings:** [Where the bare address goes](#where-the-bare-address-goes) · [Hiding admin tools](#hiding-admin-tools) · [Serving only some apps](#serving-only-some-apps) · [Making the proxy the only way in](#making-the-proxy-the-only-way-in) · [Oracle's APEX CDN](#saving-requests-oracles-apex-cdn) · [When the database is down](#when-the-database-is-down) · [Notifications](#getting-a-notification) · [Maintenance mode](#maintenance-mode) · [Analytics](#analytics-optional)
+- **Settings:** [Where the bare address goes](#where-the-bare-address-goes) · [Short addresses](#short-addresses-login-help) · [Hiding admin tools](#hiding-admin-tools) · [Serving only some apps](#serving-only-some-apps) · [Making the proxy the only way in](#making-the-proxy-the-only-way-in) · [Oracle's APEX CDN](#saving-requests-oracles-apex-cdn) · [When the database is down](#when-the-database-is-down) · [Notifications](#getting-a-notification) · [Maintenance mode](#maintenance-mode) · [Analytics](#analytics-optional)
 - **Running it:** [Changing things later](#changing-things-later) · [Checking your usage](#checking-your-usage) · [Removing a Worker](#removing-a-worker) · [Troubleshooting](#troubleshooting)
 - **Reference:** [Known issues](#known-issues) · [Security notes](#security-notes) · [How it works](#how-it-works-for-the-curious) · [For contributors](#for-contributors) · [Licence](#licence)
 
@@ -397,7 +397,7 @@ npm run undeploy -- --env dashboard-app     (remove that Worker from Cloudflare)
 
 ### Two rules that catch people out
 
-1. **Every environment must list all eight settings.** `ORIGIN_HOST`, `ROOT_REDIRECT`, `REWRITE_PAGE_LINKS`, `USE_ORACLE_CDN`, `ERROR_PAGE`, `BLOCK_PATHS`, `ALLOW_PATHS` and `ANALYTICS` are **not** copied from the main Worker's settings. If one is missing, that Worker uses the built-in default. Without `ORIGIN_HOST` it shows "This site isn't set up yet"; without `BLOCK_PATHS` **nothing is blocked**; without `ALLOW_PATHS` **every app is served**. An empty list (`[]`) is fine; it just has to be there. If you use [`ORIGIN_SECRET`](#making-the-proxy-the-only-way-in), [`ALERT_NTFY`](#getting-a-notification) or [`MAINTENANCE`](#maintenance-mode), list them in each environment too.
+1. **Every environment must list all eight settings.** `ORIGIN_HOST`, `ROOT_REDIRECT`, `REWRITE_PAGE_LINKS`, `USE_ORACLE_CDN`, `ERROR_PAGE`, `BLOCK_PATHS`, `ALLOW_PATHS` and `ANALYTICS` are **not** copied from the main Worker's settings. If one is missing, that Worker uses the built-in default. Without `ORIGIN_HOST` it shows "This site isn't set up yet"; without `BLOCK_PATHS` **nothing is blocked**; without `ALLOW_PATHS` **every app is served**. An empty list (`[]`) is fine; it just has to be there. If you use [`ORIGIN_SECRET`](#making-the-proxy-the-only-way-in), [`ALERT_NTFY`](#getting-a-notification), [`MAINTENANCE`](#maintenance-mode) or [`REDIRECTS`](#short-addresses-login-help), list them in each environment that needs them too.
 2. **Every environment must have its own `routes`.** Unlike the settings, `routes` *is* copied, so an environment without one would try to take over your main address. For no custom domain, use `"routes": []` and the free `workers.dev` address instead.
 
 > **Prefer separate files?** You can instead keep one complete settings file per Worker (e.g. `wrangler.reports-app.jsonc`, each with its own `"name"`) and deploy with `npx wrangler deploy -c wrangler.reports-app.jsonc`. Nothing is shared between files, so there's nothing to forget.
@@ -511,6 +511,45 @@ You pick using `ROOT_REDIRECT` in **`wrangler.jsonc`**:
 > **Tip:** to get your APEX app's address, open the app through the proxy, then copy everything in the address bar from `/ords/` onwards. Leave out anything after `?` (like `?session=…`).
 
 Save, then `npm run deploy` again.
+
+---
+
+## Short addresses (/login, /help…)
+
+**Optional.** Give visitors easy-to-remember addresses like `https://apex.yourdomain.com/login` or `/help` that take them to the right APEX page. You list them in your settings, so they're kept with the rest of your setup and go live with every deploy, with nothing to click in the Cloudflare dashboard.
+
+1. Open **`wrangler.jsonc`** and find `"REDIRECTS"`. Each example line has `//` in front of it, which means it's switched off.
+2. Delete the `//` from the lines you want, and change them to your own. Each line is `"short address": "where it goes",`:
+
+   ```jsonc
+   "REDIRECTS": {
+     "/login":   "/ords/r/myworkspace/myapp/login",
+     "/help":    "/ords/r/myworkspace/myapp/help",
+     "/contact": "/ords/r/myworkspace/myapp/contact-us",
+     "/status":  "https://status.example.com",
+   },
+   ```
+
+3. Save, then `npm run deploy` again.
+
+Get each page's path the same way as for [`ROOT_REDIRECT`](#where-the-bare-address-goes): open the page through the proxy and copy everything in the address bar from `/ords/` onwards, leaving out anything after `?` (like `?session=…`).
+
+✅ Correct: `"/login": "/ords/r/myworkspace/myapp/login",`
+
+❌ Wrong: the whole Oracle address, e.g. `"/login": "https://abc123-mydb…oraclecloudapps.com/ords/r/…",`. Visitors would be sent to the Oracle address.
+
+Good to know:
+
+- **The address bar changes** to the real page (e.g. `/ords/r/myworkspace/myapp/login`). The short address is a way in, not a new name for the page: APEX builds its links from the real address, so it has to be the one showing.
+- **Only the whole address matches.** `/Login` and `/login/` work too, but `/login/extra` doesn't, and goes to your database as normal.
+- **Anything after `?` is passed on**, e.g. `/help?topic=billing` goes to `…/myapp/help?topic=billing`.
+- **The bare address (`/`) isn't set here:** that's [`ROOT_REDIRECT`](#where-the-bare-address-goes). A `"/"` line in `REDIRECTS` is ignored.
+- **With [`ALLOW_PATHS`](#serving-only-some-apps) set**, you don't need to list the short addresses there, but the pages they lead to must be allowed, or visitors get "Not found".
+- **During [maintenance](#maintenance-mode)** short addresses show the maintenance page, like everything else.
+- A mistyped line is skipped (that short address goes to your database as normal) and a line saying so appears in the Worker's logs.
+- Each visit to a short address counts as one Worker request.
+
+**Already using Cloudflare Redirect Rules for this?** They keep working: Cloudflare applies them before the Worker. `REDIRECTS` does the same job from your settings file, and also works on your `workers.dev` address and when testing locally.
 
 ---
 

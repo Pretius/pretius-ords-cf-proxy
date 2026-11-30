@@ -146,6 +146,10 @@ export default {
       }
     }
 
+    // REDIRECTS: short addresses like "/login" or "/help" that send visitors to a longer one.
+    const shortcut = shortcutTarget(env.REDIRECTS, incoming);
+    if (shortcut) return Response.redirect(shortcut, 302);
+
     // Cloudflare's ID for this request: logged, and shown on the error page, so a visitor's report can be
     // matched to the log line. Absent when testing locally.
     const ray = request.headers.get("cf-ray") ?? "";
@@ -622,6 +626,64 @@ function originHostFrom(value) {
 function parseList(value) {
   const list = Array.isArray(value) ? value : String(value ?? "").split(/[,\s]+/);
   return list.map((item) => String(item).trim()).filter(Boolean);
+}
+
+// REDIRECTS: { "/login": "/ords/r/ws/app/login", ... }, as an object or (from the dashboard) JSON text.
+// Where this request's address should send the visitor, or null to carry on as normal. Shortcuts match the
+// whole path, ignoring letter case and a trailing slash; the visitor's query string is passed on. "/" is
+// ROOT_REDIRECT's job, so it's ignored here. A mistyped setting must not break the site: it's skipped.
+function shortcutTarget(value, incoming) {
+  const shortcuts = parseRedirects(value);
+  if (!shortcuts) return null;
+  const path = shortcutPath(incoming.pathname);
+  if (!path) {
+    if (shortcuts.some(([from]) => !shortcutPath(from))) warnOnce('REDIRECTS can\'t include "/": use ROOT_REDIRECT for the bare address');
+    return null;
+  }
+  const match = shortcuts.find(([from]) => shortcutPath(from) === path);
+  if (!match) return null;
+  const [from, to] = match;
+  try {
+    const text = typeof to === "string" ? to.trim() : "";
+    const target = new URL(text, incoming);
+    const toItself = target.host === incoming.host && shortcutPath(target.pathname) === path;
+    if (!text || !["http:", "https:"].includes(target.protocol) || toItself) throw new Error();
+    for (const [name, val] of incoming.searchParams) target.searchParams.append(name, val);
+    return target.toString();
+  } catch {
+    warnOnce(`REDIRECTS entry for "${from}" isn't a usable address; ignoring it`);
+    return null;
+  }
+}
+
+// The shortcuts as [from, to] pairs, or null when there are none (or the setting can't be read).
+function parseRedirects(value) {
+  if (typeof value === "string") {
+    if (!value.trim()) return null;
+    try {
+      value = JSON.parse(value);
+    } catch {
+      warnOnce('REDIRECTS isn\'t readable; write it like {"/login": "/ords/r/myworkspace/myapp/login"}. Ignoring it');
+      return null;
+    }
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const entries = Object.entries(value);
+  return entries.length ? entries : null;
+}
+
+// "/Login/" and "login" both become "/login"; "/" becomes "".
+function shortcutPath(path) {
+  const key = String(path).trim().toLowerCase().replace(/\/+$/, "");
+  return key && !key.startsWith("/") ? `/${key}` : key;
+}
+
+// A setting mistake is logged once per isolate, not on every request (each page loads many files).
+const warned = new Set();
+function warnOnce(message) {
+  if (warned.has(message)) return;
+  warned.add(message);
+  console.log(message);
 }
 
 // BLOCK_PATHS entries are path prefixes matched whole segment by segment; "*" matches any one segment.

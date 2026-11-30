@@ -14,6 +14,7 @@
   // including its own ORIGIN_HOST (database hostname). Several Workers can use the same database.
   //
   // Settings in "vars" are NOT copied from the top level: every environment must list all eight below.
+  // Optional ones (REDIRECTS, MAINTENANCE...) too, wherever you want them: dashboard-app shows REDIRECTS.
   // "routes" IS copied, so every environment must set its own.
 
   // Top level = the default Worker, deployed with "npx wrangler deploy".
@@ -43,6 +44,11 @@
       "vars": {
         "ORIGIN_HOST": "main-db.adb.eu-frankfurt-1.oraclecloudapps.com",
         "ROOT_REDIRECT": "/ords/r/myworkspace/dashboard/home",
+        // Short addresses, e.g. dashboard.example.com/login (see README, "Short addresses").
+        "REDIRECTS": {
+          "/login": "/ords/r/myworkspace/dashboard/login",
+          "/help": "/ords/r/myworkspace/dashboard/help"
+        },
         "REWRITE_PAGE_LINKS": true,
         "USE_ORACLE_CDN": true,
         "ERROR_PAGE": true,
